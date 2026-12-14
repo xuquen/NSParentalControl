@@ -33,6 +33,47 @@ STATE_PATH = os.environ.get("PCTRL_STATE", "remote_state.json")
 APPROVE_WINDOW_SECONDS = 30
 REPLAY_WINDOW_SECONDS = 60
 
+
+# ---------------------------------------------------------------- notifications
+# 通知渠道（按环境变量自动启用，可同时配置多个）：
+#   SERVERCHAN_SENDKEY  Server酱·Turbo   -> 微信服务号消息   https://sct.ftqq.com/
+#   PUSHPLUS_TOKEN      PushPlus         -> 微信公众号消息   https://www.pushplus.plus/
+#   BARK_URL            Bark             -> iPhone 推送      https://api.day.app/<key>
+#   PCTRL_WEBHOOK       任意 HTTP webhook，POST {title, body} JSON（企业微信机器人等）
+def notify(title: str, body: str) -> None:
+    threading.Thread(target=_notify_sync, args=(title, body), daemon=True).start()
+
+
+def _notify_sync(title: str, body: str) -> None:
+    import urllib.parse
+    import urllib.request
+    try:
+        key = os.environ.get("SERVERCHAN_SENDKEY", "")
+        if key:
+            data = urllib.parse.urlencode({"title": title, "desp": body}).encode()
+            urllib.request.urlopen(f"https://sctapi.ftqq.com/{key}.send", data=data, timeout=5)
+        tok = os.environ.get("PUSHPLUS_TOKEN", "")
+        if tok:
+            req = urllib.request.Request(
+                "https://www.pushplus.plus/send",
+                data=json.dumps({"token": tok, "title": title, "content": body}).encode(),
+                headers={"Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=5)
+        bark = os.environ.get("BARK_URL", "")
+        if bark:
+            urllib.request.urlopen(
+                f"{bark}/{urllib.parse.quote(title)}/{urllib.parse.quote(body)}", timeout=5)
+        hook = os.environ.get("PCTRL_WEBHOOK", "")
+        if hook:
+            req = urllib.request.Request(
+                hook,
+                data=json.dumps({"title": title, "body": body}).encode(),
+                headers={"Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=5)
+        print(f"[notify] {title} | {body}")
+    except Exception as exc:   # 通知失败不影响主流程
+        print("[notify] failed:", exc)
+
 app = FastAPI(title="NSParentalControl Remote", version="1.0")
 
 _lock = threading.Lock()
@@ -60,21 +101,36 @@ def load_config() -> dict:
     if not cfg:
         cfg = {
             "ver": 1,
-            # 远程允许下发的键（与 sysmodule 侧白名单一致）
+            # 远程允许下发的键（设备级，不区分成员）
             "settings": {
                 "enabled": "1",
-                "daily_limit_users": "3003=60;3004=45",   # 分钟
-                "bedtime_users": "3003=1320",             # 22:00
-                "game_start_users": "3003=480",           # 08:00
-                # 精细化锁定时段表: uid=星期:起-止+起-止;...（分钟数, 0=周日, 跨午夜用 end<start）
-                "schedule_users": "3003=1-780-960+2-780-960+3-780-960+4-780-960+5-780-960+0-420-600;3004=0-780-1140",
+                # 按星期的时长上限（分钟，0=不限）：0=周日 1=周一 ... 6=周六
+                "daily_limit_weekdays": "0=180;1=60;2=60;3=60;4=60;5=60;6=120",
+                "bedtime": "1320",          # 22:00
+                "game_start": "480",        # 08:00
+                # 精细化锁定时段表: 星期:起-止+起-止;星期:...（分钟数, 0=周日, 跨午夜用 end<start）
+                "schedule": "1-720-780+780-960;2-780-960;3-780-960;4-780-960;5-780-960;0-420-600;6-780-1140",
+                # 作业确认门：1=每天需家长在 Web 端确认"作业完成"后设备才可用
+                "homework_gate": "1",
+                # 假期区间（寒暑假/节假日），期间自动免作业确认：名称:起~止|名称:起~止
+                "homework_free_days": "元旦:2027-01-01~2027-01-03|寒假:2027-01-25~2027-02-20",
+                # 假期内每天时长上限（分钟，留空沿用每周安排）：名称:分钟|...
+                "vacation_daily_limit": "寒假:120",
+                # 打卡奖励：连续达标 天数:奖励分钟;天数:分钟，达标后当天自动追加可玩时长
+                "homework_streak_bonus": "7:30;14:60",
+                # 防篡改：1=系统设置需家长PIN开放(封改WiFi/改时间) 2=时长用单调时钟+服务器校时
+                "settings_lock": "1",
+                "time_guard": "1",
+                # 断网自动锁定：与服务器失联超过 N 秒即锁定（0=不启用）
+                "net_guard": "1",
+                "net_guard_timeout": "600",
                 "blacklist": "",
                 "remote_verify": "1",
                 "remote_offline_policy": "0",
                 "remote_server": "",
                 "remote_secret": "",
             },
-            "devices": {},   # device_id -> {"secret": "..."}
+            "devices": {},   # device_id -> {"secret": {}}
         }
         _save(CONFIG_PATH, cfg)
     return cfg
@@ -82,7 +138,9 @@ def load_config() -> dict:
 
 def load_state() -> dict:
     st = _load(STATE_PATH, {})
-    st.setdefault("approved_unlocks", [])   # 已批准的一次性挑战码
+    st.setdefault("approved_unlocks", [])   # 已批准的一次性解锁/作业确认挑战码
+    st.setdefault("pending_requests", [])   # 孩子发起、待家长审批的申请
+    st.setdefault("homework_confirmed", {}) # device_id -> 当天已确认日期 YYYY-MM-DD
     st.setdefault("last_seen", {})          # device_id -> ts
     return st
 
@@ -117,6 +175,11 @@ def get_config(device: str, ver: int = 0):
     pairs = {"ver": str(cfg["ver"])}
     for k, v in cfg["settings"].items():
         pairs[k] = str(v)
+    # Homework gate: push today's confirmation date so the console unlocks
+    with _lock:
+        st_hw = load_state().get("homework_confirmed", {}).get(device)
+    if st_hw == time.strftime("%Y-%m-%d"):
+        pairs["homework_ok_date"] = st_hw
     with _lock:
         st = load_state()
         st.setdefault("last_seen", {})[device] = int(time.time())
@@ -163,8 +226,21 @@ async def post_verify(request: Request):
         if ok:
             approved.remove(challenge)   # 一次性
             st["approved_unlocks"] = approved
+            pending = st.setdefault("pending_requests", [])
+            st["pending_requests"] = [p for p in pending if p.get("challenge") != challenge]
             _save(STATE_PATH, st)
     reason = "approved by administrator" if ok else "not approved"
+    if not ok:
+        # 孩子在主机上申请了解锁 -> 记录待审批项并推送通知给家长
+        with _lock:
+            st = load_state()
+            pending = st.setdefault("pending_requests", [])
+            if not any(p.get("challenge") == challenge for p in pending):
+                pending.append({"device": device, "challenge": challenge, "ts": ts,
+                                "time": time.strftime("%H:%M")})
+                _save(STATE_PATH, st)
+        notify("🎮 Switch 解锁申请",
+               f"设备 {device} 于 {time.strftime('%H:%M')} 申请解锁（作业完成/管理PIN），请到家长控制台批准。")
     return PlainTextResponse(kv_body({"ok": "1" if ok else "0", "reason": reason}, secret))
 
 
@@ -198,8 +274,18 @@ def admin_approve(challenge: str):
     with _lock:
         st = load_state()
         st.setdefault("approved_unlocks", []).append(challenge)
+        pending = st.setdefault("pending_requests", [])
+        # Homework confirmation: mark today as confirmed for the requesting device
+        confirmed_day = None
+        for p in pending:
+            if p.get("challenge") == challenge:
+                confirmed_day = time.strftime("%Y-%m-%d")
+                st.setdefault("homework_confirmed", {})[p.get("device", "")] = confirmed_day
+                break
+        st["pending_requests"] = [p for p in pending if p.get("challenge") != challenge]
         _save(STATE_PATH, st)
-    return {"ok": True, "expires_in": APPROVE_WINDOW_SECONDS}
+    notify("✅ 解锁已批准", f"挑战码 {challenge[:8]}… 已批准，设备 30 秒内验证即解锁。")
+    return {"ok": True, "expires_in": APPROVE_WINDOW_SECONDS, "homework_confirmed_date": confirmed_day}
 
 
 @app.get("/v1/admin/state")

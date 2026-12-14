@@ -344,6 +344,39 @@ namespace alefbet::pctrl::helpers {
         return std::string(buffer);
     }
 
+    /*! @brief Today's date as "YYYY-MM-DD" (ISO), matching the remote config format. */
+    std::string todayISO() {
+        ::Result rc = timeInitialize();
+        if(R_FAILED(rc)) {
+            logError("[Helpers] Could not connect to time service\n");
+            return "";
+        }
+
+        u64 ts;
+        TimeCalendarTime time;
+        TimeCalendarAdditionalInfo info;
+        rc = timeGetCurrentTime(TimeType_LocalSystemClock, &ts);
+        if(R_FAILED(rc)) {
+            logError("[Helpers] Could not get current time (err %i:%i)\n", R_MODULE(rc), R_DESCRIPTION(rc));
+            return "";
+        }
+
+        rc = timeToCalendarTimeWithMyRule(ts, &time, &info);
+        if(R_FAILED(rc)) {
+            logError("[Helpers] Could not convert timestamp\n");
+            return "";
+        }
+
+        char buffer[16] = {0};
+        std::snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d",
+            time.year,
+            time.month,
+            time.day
+        );
+
+        return std::string(buffer);
+    }
+
     /*! @brief Retrieves the current time in minutes since midnight.
      *
      * @return Current time in minutes since midnight (0-1439).

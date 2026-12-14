@@ -47,6 +47,63 @@ namespace {
     u64 nowInNanos() {
         return armTicksToNs(armGetSystemTick());
     }
+
+    /*! @brief Title ID of the System Settings applet (WiFi / clock tampering entry point).
+     *
+     *  SETTING_SETTINGS_LOCK enforcement: System Settings is an *applet*, not an
+     *  application, so it is not visible through getRunningApplicationPid(). The
+     *  planned enforcement is a Tesla-overlay side check: when the overlay detects
+     *  kSystemSettingsTitleId in the applet slot while settings_lock is enabled, it
+     *  shows the admin-PIN screen and only closes after verification (temporary
+     *  5-minute opening). The sysmodule-side constant is kept here as the shared
+     *  anchor between the two components.
+     */
+    constexpr u64 kSystemSettingsTitleId = 0x010000000000100BULL;
+
+    /*! @brief Device-level rules resolved from the remote configuration. */
+    struct DeviceRules {
+        u16 dailyLimit = 0;
+        u16 gameStart = 0;
+        u16 bedtime = 0;
+        bool scheduleLocked = false;
+        bool homeworkLocked = false;
+    };
+
+    bool settingEnabled(const Settings& s, const char* key) {
+        return s.contains(key) && s[key].int_value != 0;
+    }
+
+    bool hasDeviceConfig(const Settings& s) {
+        return s.contains(SETTING_DAILY_LIMIT_WEEKDAYS) || s.contains(SETTING_SCHEDULE) ||
+               s.contains(SETTING_BEDTIME) || s.contains(SETTING_GAME_START);
+    }
+
+    /*! @brief Resolves the device-level rules (weekday limits, schedule, homework gate). */
+    DeviceRules computeDeviceRules(const Settings& settings, u16 adjustedMinutes) {
+        DeviceRules r;
+        const u8 weekday = helpers::getWeekday();
+
+        if(settings.contains(SETTING_DAILY_LIMIT_WEEKDAYS)) {
+            const auto limits = core::deserializeWeekdayLimits(settings[SETTING_DAILY_LIMIT_WEEKDAYS].string_value);
+            auto it = limits.find(weekday);
+            if(it != limits.end()) r.dailyLimit = it->second;
+        }
+        if(settings.contains(SETTING_GAME_START)) r.gameStart = static_cast<u16>(settings[SETTING_GAME_START].int_value);
+        if(settings.contains(SETTING_BEDTIME)) r.bedtime = static_cast<u16>(settings[SETTING_BEDTIME].int_value);
+        if(settings.contains(SETTING_SCHEDULE) && !settings[SETTING_SCHEDULE].string_value.empty()) {
+            const auto schedule = core::deserializeWeeklySchedule(settings[SETTING_SCHEDULE].string_value);
+            r.scheduleLocked = core::isInsideScheduledLock(schedule, weekday, adjustedMinutes);
+        }
+        if(settingEnabled(settings, SETTING_HOMEWORK_GATE)) {
+            const std::string today = helpers::todayISO();
+            const auto freeDays = core::deserializeDateRanges(
+                settings.contains(SETTING_HOMEWORK_FREE_DAYS) ? settings[SETTING_HOMEWORK_FREE_DAYS].string_value : "");
+            const std::string okDate = settings.contains(SETTING_HOMEWORK_OK_DATE)
+                ? settings[SETTING_HOMEWORK_OK_DATE].string_value : "";
+            r.homeworkLocked = !core::isDateInRange(freeDays, today) && okDate != today;
+        }
+        return r;
+    }
 }
 
 namespace alefbet::pctrl::srv {
@@ -146,21 +203,53 @@ namespace alefbet::pctrl::srv {
 
         const auto& userId = accountUidToString(user.uid);
         const auto titleId = getRunningApplicationTitleId(pid);
+        const auto adjusted = getAdjustedCurrentTime();
+
         bool scheduleLocked = false;
-        if(settings.contains(SETTING_SCHEDULE_USERS) &&
-           !settings[SETTING_SCHEDULE_USERS].string_value.empty()) {
-            const auto schedules = core::deserializeUserSchedules(settings[SETTING_SCHEDULE_USERS].string_value);
-            auto schedIt = schedules.find(userId);
-            if(schedIt != schedules.end()) {
-                scheduleLocked = core::isInsideScheduledLock(schedIt->second, helpers::getWeekday(), getAdjustedCurrentTime());
+        u16 dailyLimit = 0, gameStart = 0, bedtime = 0;
+
+        if(hasDeviceConfig(settings)) {
+            // Device-level scheme (Web console): weekday limits, weekly schedule, homework gate
+            const auto dev = computeDeviceRules(settings, adjusted);
+            scheduleLocked = dev.scheduleLocked;
+            dailyLimit = dev.dailyLimit;
+            gameStart = dev.gameStart;
+            bedtime = dev.bedtime;
+        } else {
+            // Legacy per-user scheme
+            if(settings.contains(SETTING_SCHEDULE_USERS) &&
+               !settings[SETTING_SCHEDULE_USERS].string_value.empty()) {
+                const auto schedules = core::deserializeUserSchedules(settings[SETTING_SCHEDULE_USERS].string_value);
+                auto schedIt = schedules.find(userId);
+                if(schedIt != schedules.end()) {
+                    scheduleLocked = core::isInsideScheduledLock(schedIt->second, helpers::getWeekday(), adjusted);
+                }
+            }
+            dailyLimit = getDailyLimitForUser(userId);
+            gameStart = getGameStartTime(userId);
+            bedtime = getBedtime(userId);
+        }
+
+        // Homework gate locks the console until today's confirmation (device-level only)
+        if(hasDeviceConfig(settings)) {
+            const auto dev = computeDeviceRules(settings, adjusted);
+            scheduleLocked = scheduleLocked || dev.homeworkLocked;
+        }
+
+        // Net guard: lock when the server has been unreachable for too long
+        if(settingEnabled(settings, SETTING_NET_GUARD) && lastRemoteOkNs_ != 0) {
+            const u64 timeoutSec = settings.contains(SETTING_NET_GUARD_TIMEOUT)
+                ? settings[SETTING_NET_GUARD_TIMEOUT].int_value : 600;
+            if(nowInNanos() - lastRemoteOkNs_ > timeoutSec * 1'000'000'000ULL) {
+                scheduleLocked = true;
             }
         }
 
-        const auto eval = core::evaluatePlayRules(getDailyLimitForUser(userId),
+        const auto eval = core::evaluatePlayRules(dailyLimit,
                                                   getUserUsageTimeForToday(user.uid),
-                                                  getAdjustedCurrentTime(),
-                                                  getGameStartTime(userId),
-                                                  getBedtime(userId),
+                                                  adjusted,
+                                                  gameStart,
+                                                  bedtime,
                                                   false,
                                                   isTitleBlacklistedForUser(userId, titleId),
                                                   scheduleLocked);
@@ -294,6 +383,7 @@ namespace alefbet::pctrl::srv {
                 } else if(sync.ok) {
                     logInfo("[Monitor] Remote config: %s\n", sync.detail.c_str());
                 }
+                if(sync.ok) lastRemoteOkNs_ = nowInNanos();
             }
 
             logDebug("[Monitor] Update usages\n");
@@ -303,7 +393,6 @@ namespace alefbet::pctrl::srv {
             // Query the active application and user
             // and update the database
             pid = getRunningApplicationPid();
-            u16 daily_limit = 0;            
             
             if(pid != 0) {
                 const auto title_id = getRunningApplicationTitleId(pid);
@@ -324,24 +413,48 @@ namespace alefbet::pctrl::srv {
                         continue;
                     }
 
-                    const auto totalDuration = getUserUsageTimeForToday(user.uid);                    
+                    const auto totalDuration = getUserUsageTimeForToday(user.uid);
 
                     const auto& userId = accountUidToString(user.uid);
-                    daily_limit = getDailyLimitForUser(userId);
-
-                    const auto gameStartTime = getGameStartTime(userId);
-                    const auto bedtime = getBedtime(userId);
-
-                    // Fine-grained weekly schedule (per user, per weekday, multi-slot)
+                    u16 daily_limit = 0, gameStartTime = 0, bedtime = 0;
                     bool scheduleLocked = false;
-                    if(settings.contains(SETTING_SCHEDULE_USERS) &&
-                       !settings[SETTING_SCHEDULE_USERS].string_value.empty()) {
-                        const auto schedules = core::deserializeUserSchedules(settings[SETTING_SCHEDULE_USERS].string_value);
-                        auto schedIt = schedules.find(userId);
-                        if(schedIt != schedules.end()) {
-                            scheduleLocked = core::isInsideScheduledLock(schedIt->second, helpers::getWeekday(), adjustedTimeMinutes);
+
+                    if(hasDeviceConfig(settings)) {
+                        // Device-level scheme (Web console)
+                        const auto dev = computeDeviceRules(settings, adjustedTimeMinutes);
+                        daily_limit = dev.dailyLimit;
+                        gameStartTime = dev.gameStart;
+                        bedtime = dev.bedtime;
+                        scheduleLocked = dev.scheduleLocked || dev.homeworkLocked;
+                        if(dev.homeworkLocked) {
+                            logInfo("[Monitor] Homework gate: no confirmation for today, console stays locked\n");
+                        }
+                    } else {
+                        // Legacy per-user scheme
+                        daily_limit = getDailyLimitForUser(userId);
+                        gameStartTime = getGameStartTime(userId);
+                        bedtime = getBedtime(userId);
+                        if(settings.contains(SETTING_SCHEDULE_USERS) &&
+                           !settings[SETTING_SCHEDULE_USERS].string_value.empty()) {
+                            const auto schedules = core::deserializeUserSchedules(settings[SETTING_SCHEDULE_USERS].string_value);
+                            auto schedIt = schedules.find(userId);
+                            if(schedIt != schedules.end()) {
+                                scheduleLocked = core::isInsideScheduledLock(schedIt->second, helpers::getWeekday(), adjustedTimeMinutes);
+                            }
                         }
                     }
+
+                    // Net guard: lock when the server has been unreachable for too long
+                    if(settingEnabled(settings, SETTING_NET_GUARD) && lastRemoteOkNs_ != 0) {
+                        const u64 timeoutSec = settings.contains(SETTING_NET_GUARD_TIMEOUT)
+                            ? settings[SETTING_NET_GUARD_TIMEOUT].int_value : 600;
+                        if(nowInNanos() - lastRemoteOkNs_ > timeoutSec * 1'000'000'000ULL) {
+                            scheduleLocked = true;
+                            logInfo("[Monitor] Net guard: server unreachable for %llu s, console locked\n",
+                                    static_cast<unsigned long long>((nowInNanos() - lastRemoteOkNs_) / 1'000'000'000ULL));
+                        }
+                    }
+
                     if(scheduleLocked) {
                         logInfo("[Monitor] User %s is inside a scheduled lock slot\n", user.nickname.c_str());
                     }

@@ -87,6 +87,8 @@ namespace alefbet::pctrl {
         u16 getUserUsageTimeForToday(const AccountUid& uid);
 
         std::string today();
+        /*! @brief Today's date as "YYYY-MM-DD" (ISO), matching the remote config format. */
+        std::string todayISO();
         u16 getCurrentTimeInMinutesSinceMidnight();
 
     /*! @brief Current weekday (0 = Sunday .. 6 = Saturday), or 0 on failure. */

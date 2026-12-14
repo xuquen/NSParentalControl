@@ -1,0 +1,20 @@
+{
+  "ver": 1,
+  "settings": {
+    "enabled": "1",
+    "daily_limit_weekdays": "0=180;1=60;2=60;3=60;4=60;5=60;6=120",
+    "bedtime": "1320",
+    "game_start": "480",
+    "schedule": "1-720-780+780-960;2-780-960;3-780-960;4-780-960;5-780-960;0-420-600;6-780-1140",
+    "homework_gate": "1",
+    "homework_free_days": "元旦:2027-01-01~2027-01-03|寒假:2027-01-25~2027-02-20",
+    "vacation_daily_limit": "寒假:120",
+    "homework_streak_bonus": "7:30;14:60",
+    "blacklist": "",
+    "remote_verify": "1",
+    "remote_offline_policy": "0",
+    "remote_server": "",
+    "remote_secret": ""
+  },
+  "devices": {}
+}

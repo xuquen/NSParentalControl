@@ -77,6 +77,9 @@ namespace alefbet::pctrl::srv {
             u64 launchTimeNs_ = 0;
             bool userSelectionSeen_ = false;
             bool userSelectedBeforeLaunch_ = false;
+
+            // Net guard: system tick (ns) of the last successful remote sync, 0 = none yet
+            u64 lastRemoteOkNs_ = 0;
     };    
 
 };

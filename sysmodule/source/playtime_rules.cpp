@@ -246,6 +246,110 @@ namespace alefbet::pctrl::core {
         return (remainingTimeInMinutes % 15) == 0 || remainingTimeInMinutes <= 5;
     }
 
+    std::map<u8, u16> deserializeWeekdayLimits(const std::string& data) {
+        std::map<u8, u16> result;
+        std::istringstream stream(data);
+        std::string part;
+        while(std::getline(stream, part, ';')) {
+            if(part.empty()) continue;
+            auto eqPos = part.find('=');
+            if(eqPos == std::string::npos) continue;
+            u8 day = 0;
+            const auto [dEnd, dEc] = std::from_chars(part.data(), part.data() + eqPos, day);
+            if(dEc != std::errc() || dEnd != part.data() + eqPos || day > 6) continue;
+            u16 minutes = 0;
+            const auto [mEnd, mEc] = std::from_chars(part.data() + eqPos + 1, part.data() + part.size(), minutes);
+            if(mEc != std::errc() || mEnd != part.data() + part.size()) continue;
+            result[day] = minutes;
+        }
+        return result;
+    }
+
+    std::map<u8, std::vector<ScheduleSlot>> deserializeWeeklySchedule(const std::string& data) {
+        // Web format: "d-S-E+S-E;d-S-E" — day prefix followed by slots joined with '+',
+        // every '-'-separated token of the first part after the day is a slot bound.
+        std::map<u8, std::vector<ScheduleSlot>> result;
+        std::istringstream stream(data);
+        std::string dayPart;
+        while(std::getline(stream, dayPart, ';')) {
+            if(dayPart.empty()) continue;
+
+            u8 day = 0;
+            size_t pos = 0;
+            // Read the day prefix "d-"
+            const auto dashPos = dayPart.find('-');
+            if(dashPos == std::string::npos) continue;
+            const auto [dEnd, dEc] = std::from_chars(dayPart.data(), dayPart.data() + dashPos, day);
+            if(dEc != std::errc() || dEnd != dayPart.data() + dashPos || day > 6) continue;
+            pos = dashPos + 1;
+
+            std::istringstream slotStream(dayPart.substr(pos));
+            std::string slotPart;
+            while(std::getline(slotStream, slotPart, '+')) {
+                if(slotPart.empty()) continue;
+                auto sepPos = slotPart.find('-');
+                if(sepPos == std::string::npos) continue;
+                u16 start = 0, end = 0;
+                const auto [sEnd, sEc] = std::from_chars(slotPart.data(), slotPart.data() + sepPos, start);
+                if(sEc != std::errc()) continue;
+                const auto [eEnd, eEc] = std::from_chars(slotPart.data() + sepPos + 1, slotPart.data() + slotPart.size(), end);
+                if(eEc != std::errc() || eEnd != slotPart.data() + slotPart.size()) continue;
+                if(start > 1439 || end > 1439 || start == end) continue;
+                result[day].push_back({start, end});
+            }
+        }
+        return result;
+    }
+
+    std::vector<std::pair<std::string, std::string>> deserializeDateRanges(const std::string& data) {
+        // "Name:start~end|Name:start~end"
+        std::vector<std::pair<std::string, std::string>> result;
+        std::istringstream stream(data);
+        std::string rangePart;
+        while(std::getline(stream, rangePart, '|')) {
+            if(rangePart.empty()) continue;
+            auto colonPos = rangePart.find(':');
+            if(colonPos == std::string::npos) continue;
+            const std::string name = rangePart.substr(0, colonPos);
+            const std::string dates = rangePart.substr(colonPos + 1);
+            auto tildePos = dates.find('~');
+            if(tildePos == std::string::npos) continue;
+            const std::string start = dates.substr(0, tildePos);
+            const std::string end = dates.substr(tildePos + 1);
+            // Minimal shape check: YYYY-MM-DD (10 chars) and start <= end
+            if(start.size() != 10 || end.size() != 10) continue;
+            if(start > end) continue;
+            result.push_back({start, end});
+        }
+        return result;
+    }
+
+    bool isDateInRange(const std::vector<std::pair<std::string, std::string>>& ranges,
+                       const std::string& date) {
+        for(const auto& [start, end] : ranges) {
+            if(date >= start && date <= end) return true;
+        }
+        return false;
+    }
+
+    std::map<u16, u16> deserializeStreakBonus(const std::string& data) {
+        std::map<u16, u16> result;
+        std::istringstream stream(data);
+        std::string part;
+        while(std::getline(stream, part, ';')) {
+            if(part.empty()) continue;
+            auto colonPos = part.find(':');
+            if(colonPos == std::string::npos) continue;
+            u16 days = 0, minutes = 0;
+            const auto [dEnd, dEc] = std::from_chars(part.data(), part.data() + colonPos, days);
+            if(dEc != std::errc() || dEnd != part.data() + colonPos || days == 0) continue;
+            const auto [mEnd, mEc] = std::from_chars(part.data() + colonPos + 1, part.data() + part.size(), minutes);
+            if(mEc != std::errc() || mEnd != part.data() + part.size()) continue;
+            result[days] = minutes;
+        }
+        return result;
+    }
+
     PlayRuleEvaluation evaluatePlayRules(u16 dailyLimit,
                                          u16 totalDurationToday,
                                          u16 adjustedTimeMinutes,

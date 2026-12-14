@@ -155,6 +155,23 @@ namespace alefbet::pctrl::core {
         const std::map<u8, std::vector<ScheduleSlot>>& schedule,
         u8 weekday, u16 time);
 
+    /*! @brief Deserializes device-level weekday limits "d=minutes;d=minutes" (0=Sunday, 0 = unlimited). */
+    std::map<u8, u16> deserializeWeekdayLimits(const std::string& data);
+
+    /*! @brief Deserializes a device-level weekly schedule "d-S-E+S-E;d-S-E"
+     *  (minutes since midnight; end < start crosses midnight). Invalid segments are ignored. */
+    std::map<u8, std::vector<ScheduleSlot>> deserializeWeeklySchedule(const std::string& data);
+
+    /*! @brief Deserializes date ranges "Name:start~end|Name:start~end" (YYYY-MM-DD, inclusive). */
+    std::vector<std::pair<std::string, std::string>> deserializeDateRanges(const std::string& data);
+
+    /*! @brief Returns true if date (YYYY-MM-DD) falls inside any of the ranges (inclusive). */
+    bool isDateInRange(const std::vector<std::pair<std::string, std::string>>& ranges,
+                       const std::string& date);
+
+    /*! @brief Deserializes streak bonus rules "days:minutes;days:minutes" (days -> bonus minutes). */
+    std::map<u16, u16> deserializeStreakBonus(const std::string& data);
+
     struct PlayRuleEvaluation {
         u16 remainingTimeInMinutes = 0; ///< Minutes left before the daily limit is reached (0 = exhausted).
         bool outsidePlayWindow = false; ///< true if the adjusted time is outside the playtime window.

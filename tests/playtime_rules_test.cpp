@@ -520,6 +520,68 @@ TEST(eval_no_schedule_lock_still_uses_other_rules) {
     CHECK_TRUE(!r.scheduleLocked);
 }
 
+// ---- Device-level scheme (Web console) ----
+
+TEST(weekday_limits_roundtrip) {
+    auto limits = deserializeWeekdayLimits("0=180;1=60;2=60;3=60;4=60;5=60;6=120");
+    CHECK_EQ(limits.size(), static_cast<size_t>(7));
+    CHECK_EQ(limits[0], 180);
+    CHECK_EQ(limits[1], 60);
+    CHECK_EQ(limits[6], 120);
+}
+
+TEST(weekday_limits_ignores_invalid) {
+    CHECK_TRUE(deserializeWeekdayLimits("7=60;abc=60;1=;2=x;=30").empty());
+    CHECK_TRUE(deserializeWeekdayLimits("").empty());
+}
+
+TEST(weekly_schedule_parses_web_format) {
+    auto sched = deserializeWeeklySchedule("1-720-780+780-960;2-780-960;6-1320-420");
+    CHECK_EQ(sched.size(), static_cast<size_t>(3));
+    CHECK_EQ(sched[1].size(), static_cast<size_t>(2));
+    CHECK_TRUE(sched[1][0].start == 720 && sched[1][0].end == 780);
+    CHECK_TRUE(sched[1][1].start == 780 && sched[1][1].end == 960);
+    CHECK_TRUE(sched[6][0].start == 1320 && sched[6][0].end == 420); // cross-midnight
+}
+
+TEST(weekly_schedule_ignores_invalid) {
+    CHECK_TRUE(deserializeWeeklySchedule("").empty());
+    CHECK_TRUE(deserializeWeeklySchedule("9-780-960;x-y-z;1-780").empty()); // bad day / bad bounds / single bound
+    CHECK_TRUE(deserializeWeeklySchedule("1-0-0;1-780-780").empty());       // zero bounds / empty slot
+}
+
+TEST(weekly_schedule_lock_matches_web_format) {
+    auto sched = deserializeWeeklySchedule("1-780-960");
+    CHECK_TRUE(isInsideScheduledLock(sched, 1, 800));   // Monday 13:20 locked
+    CHECK_TRUE(!isInsideScheduledLock(sched, 1, 960));  // 16:00 exclusive end
+    CHECK_TRUE(!isInsideScheduledLock(sched, 2, 800));
+}
+
+TEST(date_ranges_and_homework_free) {
+    auto ranges = deserializeDateRanges("元旦:2027-01-01~2027-01-03|寒假:2027-01-25~2027-02-20|单日:2026-12-24~2026-12-24");
+    CHECK_EQ(ranges.size(), static_cast<size_t>(3));
+    CHECK_TRUE(isDateInRange(ranges, "2027-01-02"));
+    CHECK_TRUE(isDateInRange(ranges, "2027-02-20"));   // inclusive end
+    CHECK_TRUE(isDateInRange(ranges, "2026-12-24"));   // single-day exemption
+    CHECK_TRUE(!isDateInRange(ranges, "2027-01-04"));
+    CHECK_TRUE(!isDateInRange(ranges, "2027-01-24"));
+    CHECK_TRUE(!isDateInRange(ranges, ""));
+}
+
+TEST(date_ranges_ignores_invalid) {
+    CHECK_TRUE(deserializeDateRanges("").empty());
+    CHECK_TRUE(deserializeDateRanges("x:2027-1-1~2027-1-2").empty());   // wrong shape
+    CHECK_TRUE(deserializeDateRanges("x:2027-02-01~2027-01-01").empty()); // start > end
+}
+
+TEST(streak_bonus_parses) {
+    auto rules = deserializeStreakBonus("7:30;14:60");
+    CHECK_EQ(rules.size(), static_cast<size_t>(2));
+    CHECK_EQ(rules[7], 30);
+    CHECK_EQ(rules[14], 60);
+    CHECK_TRUE(deserializeStreakBonus("0:30;x:5;7:").empty());
+}
+
 int main() {
     return tf::runAll();
 }
