@@ -88,6 +88,9 @@ namespace alefbet::pctrl {
 
         std::string today();
         u16 getCurrentTimeInMinutesSinceMidnight();
+
+    /*! @brief Current weekday (0 = Sunday .. 6 = Saturday), or 0 on failure. */
+    u8 getWeekday();
         std::string formatTimeInMinutes(u16 minutesSinceMidnight);
         s64 getSteadyClockSeconds();
         u16 getAdjustedTime(u16 currTime, u16& lastTime, s64& lastSteadySeconds, s32& offset);

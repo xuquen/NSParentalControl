@@ -88,7 +88,9 @@ namespace alefbet::pctrl::srv {
             Ipc::Result isDatabaseTampered(Ipc::Request*);
             Ipc::Result isMustUpgradeDatabase(Ipc::Request*);
             Ipc::Result cancelScreenTimeout(Ipc::Request*);
-            Ipc::Result getAdjustedCurrentTime(Ipc::Request*);            
+            Ipc::Result getAdjustedCurrentTime(Ipc::Request*);
+            Ipc::Result getRemoteConfigState(Ipc::Request*);
+            Ipc::Result forceConfigSync(Ipc::Request*);            
 
         private:
             bool is_ready_ = false;

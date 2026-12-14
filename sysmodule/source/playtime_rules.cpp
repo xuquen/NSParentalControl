@@ -148,6 +148,99 @@ namespace alefbet::pctrl::core {
         return result;
     }
 
+    std::string serializeUserSchedules(
+        const std::map<std::string, std::map<u8, std::vector<ScheduleSlot>>>& schedules) {
+        std::ostringstream oss;
+        bool firstUser = true;
+        for(const auto& [userId, days] : schedules) {
+            bool hasSlots = false;
+            for(const auto& [day, slots] : days) if(!slots.empty()) { hasSlots = true; break; }
+            if(!hasSlots) continue;
+            if(!firstUser) oss << ';';
+            firstUser = false;
+            oss << userId << '=';
+            bool firstDay = true;
+            for(const auto& [day, slots] : days) {
+                if(slots.empty()) continue;
+                if(!firstDay) oss << '+';
+                firstDay = false;
+                oss << static_cast<int>(day);
+                for(const auto& slot : slots) {
+                    oss << ':' << slot.start << '-' << slot.end;
+                }
+            }
+        }
+        return oss.str();
+    }
+
+    std::map<std::string, std::map<u8, std::vector<ScheduleSlot>>> deserializeUserSchedules(const std::string& data) {
+        std::map<std::string, std::map<u8, std::vector<ScheduleSlot>>> result;
+        std::istringstream stream(data);
+        std::string userPart;
+        while(std::getline(stream, userPart, ';')) {
+            if(userPart.empty()) continue;
+            auto eqPos = userPart.find('=');
+            if(eqPos == std::string::npos) continue;
+            const std::string userId = userPart.substr(0, eqPos);
+            std::istringstream dayStream(userPart.substr(eqPos + 1));
+            std::string dayPart;
+            while(std::getline(dayStream, dayPart, '+')) {
+                if(dayPart.empty()) continue;
+                // Format: d:S-E[:S-E...]
+                auto colonPos = dayPart.find(':');
+                if(colonPos == std::string::npos) continue;
+                u8 day = 0;
+                const auto [dEnd, dEc] = std::from_chars(dayPart.data(), dayPart.data() + colonPos, day);
+                if(dEc != std::errc() || dEnd != dayPart.data() + colonPos || day > 6) continue;
+                std::istringstream slotStream(dayPart.substr(colonPos + 1));
+                std::string slotPart;
+                while(std::getline(slotStream, slotPart, ':')) {
+                    auto dashPos = slotPart.find('-');
+                    if(dashPos == std::string::npos) continue;
+                    u16 start = 0, end = 0;
+                    const auto [sEnd, sEc] = std::from_chars(slotPart.data(), slotPart.data() + dashPos, start);
+                    if(sEc != std::errc()) continue;
+                    const auto [eEnd, eEc] = std::from_chars(slotPart.data() + dashPos + 1, slotPart.data() + slotPart.size(), end);
+                    if(eEc != std::errc() || eEnd != slotPart.data() + slotPart.size()) continue;
+                    if(start > 1439 || end > 1439 || start == end) continue;
+                    result[userId][day].push_back({start, end});
+                }
+            }
+        }
+        return result;
+    }
+
+    bool isInsideScheduledLock(
+        const std::map<u8, std::vector<ScheduleSlot>>& schedule,
+        u8 weekday, u16 time) {
+        if(schedule.empty() || weekday > 6) return false;
+
+        // Today's slots: [start, end) — start > end handled via the previous day
+        auto todayIt = schedule.find(weekday);
+        if(todayIt != schedule.end()) {
+            for(const auto& slot : todayIt->second) {
+                if(slot.start == slot.end) continue;
+                if(slot.start < slot.end) {
+                    if(time >= slot.start && time < slot.end) return true;
+                } else {
+                    // Cross-midnight: locks [start, 24:00) today
+                    if(time >= slot.start) return true;
+                }
+            }
+        }
+
+        // Previous day's cross-midnight slots: locks [00:00, end) today
+        const u8 prevDay = (weekday == 0) ? 6 : static_cast<u8>(weekday - 1);
+        auto prevIt = schedule.find(prevDay);
+        if(prevIt != schedule.end()) {
+            for(const auto& slot : prevIt->second) {
+                if(slot.start > slot.end && time < slot.end) return true;
+            }
+        }
+
+        return false;
+    }
+
     bool shouldSendNotification(u16 remainingTimeInMinutes) {
         // Remaining time notifications are sent every 15 minutes and every minute during the last 5 minutes
         return (remainingTimeInMinutes % 15) == 0 || remainingTimeInMinutes <= 5;
@@ -159,7 +252,8 @@ namespace alefbet::pctrl::core {
                                          u16 gameStartTime,
                                          u16 bedtime,
                                          bool showRemainingTime,
-                                         bool titleBlocked) {
+                                         bool titleBlocked,
+                                         bool scheduleLocked) {
         PlayRuleEvaluation result{};
 
         result.remainingTimeInMinutes = (dailyLimit > totalDurationToday) ? (dailyLimit - totalDurationToday) : 0;
@@ -168,8 +262,10 @@ namespace alefbet::pctrl::core {
                                    !isInsidePlayWindow(adjustedTimeMinutes, gameStartTime, bedtime);
 
         result.titleBlocked = titleBlocked;
+        result.scheduleLocked = scheduleLocked;
 
-        result.shouldBlock = titleBlocked || !(result.remainingTimeInMinutes > 0 && !result.outsidePlayWindow);
+        result.shouldBlock = titleBlocked || scheduleLocked ||
+                             !(result.remainingTimeInMinutes > 0 && !result.outsidePlayWindow);
 
         result.shouldNotify = !result.shouldBlock &&
                               showRemainingTime &&

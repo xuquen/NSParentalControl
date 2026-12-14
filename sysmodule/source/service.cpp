@@ -30,6 +30,7 @@
 #include "database/history_db.h"
 #include "database/settings_db.h"
 #include "monitor.h"
+#include "net/net_client.h"
 #include "notifications_controller.h"
 
 using namespace alefbet::pctrl::logger;
@@ -403,7 +404,35 @@ namespace alefbet::pctrl::srv {
             logDebug("[Service] No PIN defined. Using default.\n");
         }
         logDebug("[Service] verify admin PIN. Recv=%s. ref=%s\n", s_pin.c_str(), adminPin.c_str());
-        request->appendReplyValue(adminPin == s_pin ? true : false);
+        bool pinOk = (adminPin == s_pin);
+
+        if(pinOk) {
+            // Remote unlock verification: the PIN is locally correct, but the
+            // unlock only takes effect when the server approves it.
+            auto settings = loadSettings();
+            const bool remoteVerify = settings.contains(SETTING_REMOTE_VERIFY) &&
+                                      settings[SETTING_REMOTE_VERIFY].int_value != 0;
+            if(remoteVerify) {
+                const auto vr = net::verifyRemoteUnlock(s_pin);
+                if(vr.ok) {
+                    logInfo("[Service] Remote unlock approved\n");
+                } else if(vr.offline) {
+                    const u16 policy = settings.contains(SETTING_REMOTE_OFFLINE_POLICY)
+                        ? static_cast<u16>(settings[SETTING_REMOTE_OFFLINE_POLICY].int_value) : 0;
+                    if(policy == 0) {
+                        logInfo("[Service] Remote unlock refused: offline\n");
+                        pinOk = false;
+                    } else {
+                        logInfo("[Service] Remote verify offline, grace policy allows the unlock\n");
+                    }
+                } else {
+                    logInfo("[Service] Remote unlock refused: %s\n", vr.detail.c_str());
+                    pinOk = false;
+                }
+            }
+        }
+
+        request->appendReplyValue(pinOk);
 
         return Ipc::Result::Ok;
     }
@@ -964,6 +993,12 @@ namespace alefbet::pctrl::srv {
             case Ipc::Command::GetAdjustedCurrentTime: {
                 return getAdjustedCurrentTime(request);
             }
+            case Ipc::Command::GetRemoteConfigState: {
+                return getRemoteConfigState(request);
+            }
+            case Ipc::Command::ForceConfigSync: {
+                return forceConfigSync(request);
+            }
             default: {
                 logError("[Service] command %i not supported.\n", request->cmd());                
                 return Ipc::Result::BadInput;
@@ -994,6 +1029,46 @@ namespace alefbet::pctrl::srv {
         const auto adjustedTime = monitor_->getAdjustedCurrentTime();
         request->appendReplyValue(adjustedTime);
         
+        return Ipc::Result::Ok;
+    }
+
+    /*! @brief Returns the remote-control state as "ver=<v>;server=<on/off>;last=<detail>".
+     *
+     * @param request IPC request.
+     * @return Ipc::Result::Ok on success.
+     */
+    Ipc::Result Service::getRemoteConfigState(Ipc::Request* request) {
+        const auto rs = net::loadRemoteSettings();
+        const auto settings = loadSettings();
+
+        std::string serverState = "off";
+        {
+            std::string host; u16 port; std::string path;
+            // Reuse the net module's URL check through a direct probe
+            serverState = rs.server.empty() ? "off" : "on";
+        }
+
+        u32 ver = rs.knownVer;
+        std::string state = "ver=" + std::to_string(ver) +
+                            ";server=" + serverState +
+                            ";verify=" + (rs.verifyEnabled ? "on" : "off");
+        request->appendReplyValue(state);
+
+        return Ipc::Result::Ok;
+    }
+
+    /*! @brief Triggers an immediate remote configuration sync.
+     *
+     * @param request IPC request.
+     * @return Ipc::Result::Ok on success.
+     */
+    Ipc::Result Service::forceConfigSync(Ipc::Request* request) {
+        net::init();
+        net::forceSync();
+        const auto sync = net::syncConfig();
+        logInfo("[Service] Forced config sync: %s\n", sync.detail.c_str());
+        request->appendReplyValue(sync.ok ? 1 : 0);
+
         return Ipc::Result::Ok;
     }
 

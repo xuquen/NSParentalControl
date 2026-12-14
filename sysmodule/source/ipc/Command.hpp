@@ -37,7 +37,9 @@ namespace Ipc {
         GetBedtime,                 /*! Gets the bed time for a user */
         SetGameStartTime,           /*! Sets the earliest allowed play time for a user */
         GetGameStartTime,           /*! Gets the earliest allowed play time for a user */
-        GetAdjustedCurrentTime      /*! Gets the current time adjusted for time jumps */
+        GetAdjustedCurrentTime,     /*! Gets the current time adjusted for time jumps */
+        GetRemoteConfigState,       /*! Returns the remote-control state: "ver=<v>;server=<on/off>;last_ok=<0/1>" as a string */
+        ForceConfigSync             /*! Triggers an immediate remote configuration sync. Returns 1 when a new config was applied. */
     };
 
 
@@ -77,6 +79,8 @@ namespace Ipc {
             case Command::SetGameStartTime: return "SetGameStartTime";
             case Command::GetGameStartTime: return "GetGameStartTime";
             case Command::GetAdjustedCurrentTime: return "GetAdjustedCurrentTime";
+            case Command::GetRemoteConfigState: return "GetRemoteConfigState";
+            case Command::ForceConfigSync: return "ForceConfigSync";
             default: return "Unknown";
         }
     };

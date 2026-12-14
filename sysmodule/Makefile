@@ -39,9 +39,9 @@ include $(DEVKITPRO)/libnx/switch_rules
 #---------------------------------------------------------------------------------
 TARGET		:=	pctrl
 BUILD		:=	build.nosync
-SOURCES		:=	source source/database source/ipc source/gui source/i18n
+SOURCES		:=	source source/database source/ipc source/gui source/i18n source/net
 DATA		:=	data
-INCLUDES	:=	source source/database source/ipc source/gui
+INCLUDES	:=	source source/database source/ipc source/gui source/net
 APP_VERSION	:=	2.4
 
 #---------------------------------------------------------------------------------

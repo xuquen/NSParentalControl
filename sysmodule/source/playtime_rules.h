@@ -133,12 +133,35 @@ namespace alefbet::pctrl::core {
       */
     bool shouldSendNotification(u16 remainingTimeInMinutes);
 
+    /*! @brief One lock window of a schedule, in minutes since midnight.
+     *  start == end means "disabled slot" (ignored). start > end crosses midnight.
+     */
+    struct ScheduleSlot { u16 start; u16 end; };
+
+    /*! @brief Serializes per-user weekly schedules as
+     *  "uid=d:S-E+S-E,d:S-E;uid=..." (d: 0=Sunday..6=Saturday, minutes since midnight).
+     */
+    std::string serializeUserSchedules(
+        const std::map<std::string, std::map<u8, std::vector<ScheduleSlot>>>& schedules);
+
+    /*! @brief Deserializes a schedule string. Invalid segments are ignored. */
+    std::map<std::string, std::map<u8, std::vector<ScheduleSlot>>> deserializeUserSchedules(const std::string& data);
+
+    /*! @brief Returns true if (weekday, time) falls inside any lock slot of the schedule.
+     *  Cross-midnight slots (start > end) also lock the early minutes of the next day:
+     *  the caller must also test the previous weekday for such slots.
+     */
+    bool isInsideScheduledLock(
+        const std::map<u8, std::vector<ScheduleSlot>>& schedule,
+        u8 weekday, u16 time);
+
     struct PlayRuleEvaluation {
         u16 remainingTimeInMinutes = 0; ///< Minutes left before the daily limit is reached (0 = exhausted).
         bool outsidePlayWindow = false; ///< true if the adjusted time is outside the playtime window.
         bool shouldBlock = false;       ///< true if the running game must be stopped.
         bool shouldNotify = false;      ///< true if a remaining-time notification must be sent.
         bool titleBlocked = false;      ///< true if the running title is blocked for the user.
+        bool scheduleLocked = false;    ///< true if the current time is inside a scheduled lock slot.
     };
 
     /*! @brief Evaluates the play rules and decides whether to block and/or notify.
@@ -166,6 +189,7 @@ namespace alefbet::pctrl::core {
                                          u16 gameStartTime,
                                          u16 bedtime,
                                          bool showRemainingTime,
-                                         bool titleBlocked = false);
+                                         bool titleBlocked = false,
+                                         bool scheduleLocked = false);
 
 }

@@ -23,6 +23,7 @@
 #include "database/history_db.h"
 #include "database/settings_db.h"
 #include "notifications_controller.h"
+#include "net/net_client.h"
 #include <chrono>
 #include <list>
 #include <algorithm>
@@ -145,13 +146,24 @@ namespace alefbet::pctrl::srv {
 
         const auto& userId = accountUidToString(user.uid);
         const auto titleId = getRunningApplicationTitleId(pid);
+        bool scheduleLocked = false;
+        if(settings.contains(SETTING_SCHEDULE_USERS) &&
+           !settings[SETTING_SCHEDULE_USERS].string_value.empty()) {
+            const auto schedules = core::deserializeUserSchedules(settings[SETTING_SCHEDULE_USERS].string_value);
+            auto schedIt = schedules.find(userId);
+            if(schedIt != schedules.end()) {
+                scheduleLocked = core::isInsideScheduledLock(schedIt->second, helpers::getWeekday(), getAdjustedCurrentTime());
+            }
+        }
+
         const auto eval = core::evaluatePlayRules(getDailyLimitForUser(userId),
                                                   getUserUsageTimeForToday(user.uid),
                                                   getAdjustedCurrentTime(),
                                                   getGameStartTime(userId),
                                                   getBedtime(userId),
                                                   false,
-                                                  isTitleBlacklistedForUser(userId, titleId));
+                                                  isTitleBlacklistedForUser(userId, titleId),
+                                                  scheduleLocked);
 
         if(eval.shouldBlock) {
             logInfo("[Monitor] Application used by %s while not allowed to play\n", user.nickname.c_str());
@@ -274,6 +286,16 @@ namespace alefbet::pctrl::srv {
                 notified_ = true;
             }
 
+            // Remote config sync (rate-limited inside the net module)
+            {
+                const auto sync = net::syncConfig();
+                if(!sync.ok && !sync.offline && !sync.detail.empty()) {
+                    logDebug("[Monitor] Remote config: %s\n", sync.detail.c_str());
+                } else if(sync.ok) {
+                    logInfo("[Monitor] Remote config: %s\n", sync.detail.c_str());
+                }
+            }
+
             logDebug("[Monitor] Update usages\n");
             // Update time jump offset even when no game is running
             const auto adjustedTimeMinutes = getAdjustedCurrentTime();
@@ -310,6 +332,20 @@ namespace alefbet::pctrl::srv {
                     const auto gameStartTime = getGameStartTime(userId);
                     const auto bedtime = getBedtime(userId);
 
+                    // Fine-grained weekly schedule (per user, per weekday, multi-slot)
+                    bool scheduleLocked = false;
+                    if(settings.contains(SETTING_SCHEDULE_USERS) &&
+                       !settings[SETTING_SCHEDULE_USERS].string_value.empty()) {
+                        const auto schedules = core::deserializeUserSchedules(settings[SETTING_SCHEDULE_USERS].string_value);
+                        auto schedIt = schedules.find(userId);
+                        if(schedIt != schedules.end()) {
+                            scheduleLocked = core::isInsideScheduledLock(schedIt->second, helpers::getWeekday(), adjustedTimeMinutes);
+                        }
+                    }
+                    if(scheduleLocked) {
+                        logInfo("[Monitor] User %s is inside a scheduled lock slot\n", user.nickname.c_str());
+                    }
+
                     bool showRemainingTime = false;
                     if(settings.contains(SETTING_SHOW_REMAINING_TIME)) {
                         showRemainingTime = settings[SETTING_SHOW_REMAINING_TIME].int_value > 0;
@@ -317,7 +353,7 @@ namespace alefbet::pctrl::srv {
 
                     // Pure enforcement decision (tamper-protected time + play window + daily limit + blocked titles)
                     const auto eval = core::evaluatePlayRules(daily_limit, totalDuration, adjustedTimeMinutes, gameStartTime, bedtime, showRemainingTime,
-                                                              isTitleBlacklistedForUser(userId, title_id));
+                                                              isTitleBlacklistedForUser(userId, title_id), scheduleLocked);
 
                     logDebug("[Monitor] Remaining time for user %s is %i minutes. Daily limit=%i\n", user.nickname.c_str(), eval.remainingTimeInMinutes, daily_limit);
 

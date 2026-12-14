@@ -458,6 +458,68 @@ TEST(eval_blocked_never_notifies) {
     CHECK_TRUE(!r.shouldNotify);
 }
 
+// ---------------------------------------------------------------------------
+// Fine-grained weekly schedule (remote-control extension)
+// ---------------------------------------------------------------------------
+
+TEST(schedule_roundtrip_basic) {
+    std::map<std::string, std::map<u8, std::vector<ScheduleSlot>>> in;
+    in["3003"][1] = {{780, 960}};
+    in["3003"][3] = {{780, 960}, {1080, 1140}};
+    in["3004"][0] = {{1320, 420}}; // cross-midnight
+    const auto out = deserializeUserSchedules(serializeUserSchedules(in));
+
+    CHECK_EQ(out.size(), static_cast<size_t>(2));
+    CHECK_EQ(out.at("3003").at(1).size(), static_cast<size_t>(1));
+    CHECK_EQ(out.at("3003").at(1)[0].start, static_cast<u16>(780));
+    CHECK_EQ(out.at("3003").at(3).size(), static_cast<size_t>(2));
+    CHECK_EQ(out.at("3004").at(0)[0].start, static_cast<u16>(1320));
+    CHECK_EQ(out.at("3004").at(0)[0].end, static_cast<u16>(420));
+}
+
+TEST(schedule_roundtrip_ignores_invalid) {
+    // Equal bounds, out-of-range weekday, garbage — all dropped
+    const auto out = deserializeUserSchedules("3003=1-720-720+9-600-700;bad=x;3004=2-abc-def");
+    CHECK_EQ(out.size(), static_cast<size_t>(0));
+    CHECK_EQ(out.count("3003"), static_cast<size_t>(0)); // only the invalid slot was present
+}
+
+TEST(schedule_lock_inside_slot) {
+    std::map<u8, std::vector<ScheduleSlot>> sched;
+    sched[1] = {{780, 960}}; // Monday 13:00-16:00
+    CHECK_TRUE(isInsideScheduledLock(sched, 1, 780));   // inclusive start
+    CHECK_TRUE(isInsideScheduledLock(sched, 1, 959));
+    CHECK_TRUE(!isInsideScheduledLock(sched, 1, 960));  // exclusive end
+    CHECK_TRUE(!isInsideScheduledLock(sched, 2, 800));  // wrong day
+}
+
+TEST(schedule_lock_crosses_midnight) {
+    std::map<u8, std::vector<ScheduleSlot>> sched;
+    sched[5] = {{1320, 420}}; // Friday 22:00 -> Saturday 07:00
+    CHECK_TRUE(isInsideScheduledLock(sched, 5, 1350));  // Friday evening
+    CHECK_TRUE(isInsideScheduledLock(sched, 6, 300));   // Saturday early morning
+    CHECK_TRUE(!isInsideScheduledLock(sched, 6, 480));  // Saturday 08:00 — free
+    CHECK_TRUE(!isInsideScheduledLock(sched, 4, 1350)); // Thursday evening — free
+}
+
+TEST(schedule_empty_no_lock) {
+    std::map<u8, std::vector<ScheduleSlot>> sched;
+    CHECK_TRUE(!isInsideScheduledLock(sched, 1, 600));
+}
+
+TEST(eval_schedule_lock_blocks) {
+    auto r = evaluatePlayRules(600, 0, 800, 0, 0, false, false, true);
+    CHECK_TRUE(r.shouldBlock);
+    CHECK_TRUE(r.scheduleLocked);
+    CHECK_TRUE(!r.shouldNotify);
+}
+
+TEST(eval_no_schedule_lock_still_uses_other_rules) {
+    auto r = evaluatePlayRules(600, 0, 800, 0, 0, false, false, false);
+    CHECK_TRUE(!r.shouldBlock);
+    CHECK_TRUE(!r.scheduleLocked);
+}
+
 int main() {
     return tf::runAll();
 }

@@ -29,6 +29,7 @@
 #include "service.h"
 #include "monitor.h"
 #include "i18n/i18n.h"
+#include "net/net_client.h"
 
 using namespace alefbet::pctrl::logger;
 using namespace alefbet::pctrl::database::settings;
@@ -116,6 +117,10 @@ extern "C" {
         hidsysInitialize();
         pmdmntInitialize();
         nsInitialize();
+        // Sockets for the remote-control extension (config sync + unlock verify)
+        if(R_FAILED(socketInitializeDefault())) {
+            logError("[Main] Could not initialize sockets, remote control disabled\n");
+        }
         smExit();
     }
 

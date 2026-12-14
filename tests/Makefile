@@ -3,7 +3,7 @@
 
 CXX ?= g++
 DEVKITPRO ?= /opt/devkitpro
-CXXFLAGS ?= -std=c++20 -Wall -Wextra -I../sysmodule/source -I$(DEVKITPRO)/libnx/include
+CXXFLAGS ?= -std=c++20 -Wall -Wextra -I../sysmodule/source -Istub -I$(DEVKITPRO)/libnx/include
 
 BUILDDIR = build
 TESTS = playtime_rules_test command_test i18n_test

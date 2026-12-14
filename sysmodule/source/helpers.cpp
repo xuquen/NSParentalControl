@@ -373,6 +373,34 @@ namespace alefbet::pctrl::helpers {
         return static_cast<u16>(time.hour * 60 + time.minute);
     }
 
+    /*! @brief Current weekday (0 = Sunday .. 6 = Saturday).
+     *
+     *  @return Weekday, or 0 on failure. Read from the local system clock: the
+     *  schedule itself is enforced with the tamper-protected minute-of-day, the
+     *  weekday only selects which slots of the user's schedule apply.
+     */
+    u8 getWeekday() {
+        ::Result rc = timeInitialize();
+        if(R_FAILED(rc)) {
+            logError("[Helpers] Could not connect to time service\n");
+            return 0;
+        }
+
+        u64 ts;
+        TimeCalendarTime time;
+        TimeCalendarAdditionalInfo info;
+        rc = timeGetCurrentTime(TimeType_LocalSystemClock, &ts);
+        if(R_SUCCEEDED(rc)) rc = timeToCalendarTimeWithMyRule(ts, &time, &info);
+        timeExit();
+
+        if(R_FAILED(rc)) {
+            logError("[Helpers] Could not get the weekday\n");
+            return 0;
+        }
+
+        return static_cast<u8>(info.day_of_week);
+    }
+
     /*! @brief Formats minutes since midnight as HH:mm string.
      *
      * @param minutesSinceMidnight Minutes since midnight (0-1439).
