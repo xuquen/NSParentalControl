@@ -147,15 +147,15 @@ def load_state() -> dict:
 
 # ---------------------------------------------------------------- signing
 
-def sign(secret: str, body: str, ts: str) -> str:
-    return hmac_mod.new(secret.encode(), (body + ts).encode(), hashlib.sha256).hexdigest()
+def sign(secret: str, body: str, ts: str = "") -> str:
+    """响应签名只覆盖 K=V 正文（与 sysmodule 的校验约定一致）。"""
+    return hmac_mod.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()
 
 
 def kv_body(pairs: dict, secret: str) -> str:
     """把 dict 编码为 K=V 行协议 + 末尾 sig 行（与 sysmodule 解析器约定一致）。"""
     body = "".join(f"{k}={v}\n" for k, v in pairs.items())
-    ts = str(int(time.time()))
-    return body + f"sig={sign(secret, body, ts)}\n"
+    return body + f"sig={sign(secret, body)}\n"
 
 
 # ---------------------------------------------------------------- device API
@@ -175,6 +175,9 @@ def get_config(device: str, ver: int = 0):
     pairs = {"ver": str(cfg["ver"])}
     for k, v in cfg["settings"].items():
         pairs[k] = str(v)
+    # Authoritative server timestamp: the console seeds its tamper-proof
+    # network clock from it (NX-Pctl-Manager clock_ops scheme)
+    pairs["server_time"] = str(int(time.time()))
     # Homework gate: push today's confirmation date so the console unlocks
     with _lock:
         st_hw = load_state().get("homework_confirmed", {}).get(device)
@@ -284,6 +287,11 @@ def admin_approve(challenge: str):
                 break
         st["pending_requests"] = [p for p in pending if p.get("challenge") != challenge]
         _save(STATE_PATH, st)
+        if confirmed_day:
+            # 配置版本 +1，确保主机下次轮询一定能拿到 homework_ok_date（否则会一直 304）
+            cfg = load_config()
+            cfg["ver"] += 1
+            _save(CONFIG_PATH, cfg)
     notify("✅ 解锁已批准", f"挑战码 {challenge[:8]}… 已批准，设备 30 秒内验证即解锁。")
     return {"ok": True, "expires_in": APPROVE_WINDOW_SECONDS, "homework_confirmed_date": confirmed_day}
 

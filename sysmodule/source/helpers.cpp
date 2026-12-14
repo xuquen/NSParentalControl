@@ -43,6 +43,25 @@ using std::operator""sv;
 namespace alefbet::pctrl::helpers {
     static FsFileSystem sdmc;
 
+    /*! @brief Reads the tamper-proof wall clock.
+     *
+     *  Prefers the NetworkSystemClock (cannot be changed by the user in System
+     *  Settings; scheme ported from NX-Pctl-Manager clock_ops) and falls back
+     *  to the LocalSystemClock on consoles whose network clock was never
+     *  seeded. The UserSystemClock — the clock a child may edit — is never
+     *  used for rule decisions.
+     *
+     * @param ts Output Unix timestamp.
+     * @return Result of the successful clock read.
+     */
+    static ::Result getTrustedWallTime(u64& ts) {
+        ::Result rc = timeGetCurrentTime(TimeType_NetworkSystemClock, &ts);
+        if(R_SUCCEEDED(rc)) return rc;
+        rc = timeGetCurrentTime(TimeType_LocalSystemClock, &ts);
+        return rc;
+    }
+
+
     /*! @brief Converts a title ID to a hexadecimal string representation.
      *
      * @param titleId The title ID to convert.
@@ -322,7 +341,7 @@ namespace alefbet::pctrl::helpers {
         u64 ts;
         TimeCalendarTime time;
         TimeCalendarAdditionalInfo info;
-        rc = timeGetCurrentTime(TimeType_LocalSystemClock, &ts);        
+        rc = getTrustedWallTime(ts);        
         if(R_FAILED(rc)) {
             logError("[Helpers] Could not get current time (err %i:%i)\n", R_MODULE(rc), R_DESCRIPTION(rc));
             return "";
@@ -355,7 +374,7 @@ namespace alefbet::pctrl::helpers {
         u64 ts;
         TimeCalendarTime time;
         TimeCalendarAdditionalInfo info;
-        rc = timeGetCurrentTime(TimeType_LocalSystemClock, &ts);
+        rc = getTrustedWallTime(ts);
         if(R_FAILED(rc)) {
             logError("[Helpers] Could not get current time (err %i:%i)\n", R_MODULE(rc), R_DESCRIPTION(rc));
             return "";
@@ -391,7 +410,7 @@ namespace alefbet::pctrl::helpers {
         u64 ts;
         TimeCalendarTime time;
         TimeCalendarAdditionalInfo info;
-        rc = timeGetCurrentTime(TimeType_LocalSystemClock, &ts);
+        rc = getTrustedWallTime(ts);
         if(R_FAILED(rc)) {
             logError("[Helpers] Could not get current time (err %i:%i)\n", R_MODULE(rc), R_DESCRIPTION(rc));
             return 0;
@@ -422,7 +441,7 @@ namespace alefbet::pctrl::helpers {
         u64 ts;
         TimeCalendarTime time;
         TimeCalendarAdditionalInfo info;
-        rc = timeGetCurrentTime(TimeType_LocalSystemClock, &ts);
+        rc = getTrustedWallTime(ts);
         if(R_SUCCEEDED(rc)) rc = timeToCalendarTimeWithMyRule(ts, &time, &info);
         timeExit();
 

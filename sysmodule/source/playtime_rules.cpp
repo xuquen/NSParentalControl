@@ -241,6 +241,13 @@ namespace alefbet::pctrl::core {
         return false;
     }
 
+    bool shouldSeedNetworkClock(bool networkValid, u64 networkTs, u64 serverTs, s64 toleranceSec) {
+        if(serverTs == 0) return false;
+        if(!networkValid || networkTs == 0) return true;   // never synced (offline console) — seed it
+        const s64 diff = static_cast<s64>(networkTs) - static_cast<s64>(serverTs);
+        return diff < 0 ? -diff > toleranceSec : diff > toleranceSec;
+    }
+
     bool shouldSendNotification(u16 remainingTimeInMinutes) {
         // Remaining time notifications are sent every 15 minutes and every minute during the last 5 minutes
         return (remainingTimeInMinutes % 15) == 0 || remainingTimeInMinutes <= 5;

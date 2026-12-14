@@ -13,6 +13,8 @@
 #include "../logger.h"
 #include "../database/settings.h"
 #include "../database/settings_db.h"
+#include "../playtime_rules.h"
+#include "../time_sync.h"
 
 #include <mbedtls/sha256.h>
 #include <switch.h>
@@ -241,6 +243,21 @@ namespace alefbet::pctrl::net {
                 SETTING_REMOTE_OFFLINE_POLICY,
                 SETTING_REMOTE_SERVER,
                 SETTING_REMOTE_SECRET,
+                // Device-level scheme (Web console, one config for the whole console)
+                SETTING_DAILY_LIMIT_WEEKDAYS,
+                SETTING_SCHEDULE,
+                SETTING_BEDTIME,
+                SETTING_GAME_START,
+                SETTING_HOMEWORK_GATE,
+                SETTING_HOMEWORK_FREE_DAYS,
+                SETTING_VACATION_DAILY_LIMIT,
+                SETTING_HOMEWORK_STREAK_BONUS,
+                SETTING_HOMEWORK_OK_DATE,
+                // Anti-tamper guards
+                SETTING_SETTINGS_LOCK,
+                SETTING_TIME_GUARD,
+                SETTING_NET_GUARD,
+                SETTING_NET_GUARD_TIMEOUT,
             };
             bool changed = false;
             for(const char* key : allowed) {
@@ -425,6 +442,21 @@ namespace alefbet::pctrl::net {
         }
 
         applySettingsFromKv(kv);
+
+        // Time anchoring (scheme ported from NX-Pctl-Manager clock_ops): the
+        // NetworkSystemClock cannot be edited by the user, so seed it from the
+        // authoritative server timestamp whenever it is invalid or drifting.
+        {
+            auto it = kv.find("server_time");
+            if(it != kv.end()) {
+                const u64 serverTs = std::strtoull(it->second.c_str(), nullptr, 10);
+                if(serverTs != 0 &&
+                   core::shouldSeedNetworkClock(time_sync::networkClockValid(),
+                                                time_sync::trustedNow(), serverTs, 60)) {
+                    time_sync::seedNetworkClock(serverTs);
+                }
+            }
+        }
 
         Setting verSetting;
         verSetting.key = SETTING_REMOTE_CONFIG_VER;

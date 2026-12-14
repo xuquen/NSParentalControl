@@ -24,6 +24,7 @@
 #include "database/settings_db.h"
 #include "notifications_controller.h"
 #include "net/net_client.h"
+#include "time_sync.h"
 #include <chrono>
 #include <list>
 #include <algorithm>
@@ -242,6 +243,18 @@ namespace alefbet::pctrl::srv {
                 ? settings[SETTING_NET_GUARD_TIMEOUT].int_value : 600;
             if(nowInNanos() - lastRemoteOkNs_ > timeoutSec * 1'000'000'000ULL) {
                 scheduleLocked = true;
+            }
+        }
+
+        // Time guard (scheme ported from NX-Pctl-Manager clock_ops): rule
+        // decisions already run on the tamper-proof network clock; when the
+        // user clock deviates far from it, the child has been editing the
+        // date in System Settings — log it so the parent sees the attempt.
+        if(settingEnabled(settings, SETTING_TIME_GUARD)) {
+            const s64 deviation = time_sync::userClockDeviationMinutes();
+            if(deviation > core::kTimeJumpThreshold || deviation < -core::kTimeJumpThreshold) {
+                logInfo("[Monitor] Clock tampering suspected: user clock off by %lld min\n",
+                        static_cast<long long>(deviation));
             }
         }
 

@@ -155,6 +155,18 @@ namespace alefbet::pctrl::core {
         const std::map<u8, std::vector<ScheduleSlot>>& schedule,
         u8 weekday, u16 time);
 
+    /*! @brief Decides whether the NetworkSystemClock should be seeded from the
+     *  server timestamp (scheme ported from NX-Pctl-Manager clock_ops: the
+     *  network clock cannot be edited by the user, so it anchors all rule
+     *  decisions against date tampering).
+     *
+     *  @param networkValid True when the network clock currently carries a time.
+     *  @param networkTs Network clock timestamp (0 when invalid).
+     *  @param serverTs Control-server timestamp (authoritative).
+     *  @param toleranceSec Allowed deviation before re-seeding (seconds).
+     */
+    bool shouldSeedNetworkClock(bool networkValid, u64 networkTs, u64 serverTs, s64 toleranceSec);
+
     /*! @brief Deserializes device-level weekday limits "d=minutes;d=minutes" (0=Sunday, 0 = unlimited). */
     std::map<u8, u16> deserializeWeekdayLimits(const std::string& data);
 

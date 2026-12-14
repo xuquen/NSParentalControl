@@ -582,6 +582,26 @@ TEST(streak_bonus_parses) {
     CHECK_TRUE(deserializeStreakBonus("0:30;x:5;7:").empty());
 }
 
+/* ---- network clock seeding (NX-Pctl-Manager clock_ops port) ---- */
+
+TEST(seed_network_clock_when_invalid) {
+    // Offline console, network clock never synced: seed it
+    CHECK_TRUE(shouldSeedNetworkClock(false, 0, 1'700'000'000, 60));
+    CHECK_TRUE(shouldSeedNetworkClock(true, 0, 1'700'000'000, 60));
+}
+
+TEST(seed_network_clock_on_drift) {
+    const u64 server = 1'700'000'000;
+    CHECK_TRUE(shouldSeedNetworkClock(true, server + 61, server, 60));   // ahead
+    CHECK_TRUE(shouldSeedNetworkClock(true, server - 61, server, 60));   // behind
+    CHECK_TRUE(!shouldSeedNetworkClock(true, server + 60, server, 60));  // within tolerance
+    CHECK_TRUE(!shouldSeedNetworkClock(true, server - 60, server, 60));
+}
+
+TEST(seed_network_clock_needs_server_time) {
+    CHECK_TRUE(!shouldSeedNetworkClock(false, 0, 0, 60));   // no server timestamp -> never seed
+}
+
 int main() {
     return tf::runAll();
 }
